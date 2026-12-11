@@ -1,0 +1,38 @@
+name: Traction payload integrity tests
+on:
+  push:
+    branches: ["tmp/ci-*"]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: ./plugins/traction_innkeeper
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        id: setup-python
+        with:
+          python-version: "3.13"
+      - uses: snok/install-poetry@a783c322200f0519c7926aa6faa857c4e23e9263
+        with:
+          version: 2.5.2
+          virtualenvs-create: true
+          virtualenvs-in-project: false
+      - run: poetry env use "${{ steps.setup-python.outputs.python-path }}"
+      - run: poetry install --no-interaction --no-root --all-extras
+      - name: Verify regression detects removed payload copy
+        run: |
+          python -c 'from pathlib import Path; p=Path("traction_innkeeper/v1_0/endorser/endorser_connection_service.py"); s=p.read_text(); old="ConnRecord.deserialize(dict(event.payload))"; assert s.count(old)==1; p.write_text(s.replace(old, "ConnRecord.deserialize(event.payload)"))'
+          set +e
+          PYTHONPATH=. poetry run pytest traction_innkeeper/v1_0/tests/test_endorser_connection_service.py -k leaves_payload_intact > /tmp/mutation.log 2>&1
+          status=$?
+          set -e
+          cat /tmp/mutation.log
+          test "$status" -eq 1
+          grep -q "3 failed" /tmp/mutation.log
+          git checkout -- traction_innkeeper/v1_0/endorser/endorser_connection_service.py
+      - run: poetry run ruff format --check .
+      - run: poetry run ruff check .
+      - run: PYTHONPATH=. poetry run pytest traction_innkeeper --cov --cov-fail-under 90
